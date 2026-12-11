@@ -160,6 +160,12 @@ def crear_app(cfg: Config, ruta_config: str | Path | None = None,
         estado["nivel_texto"] = Nivel(estado["nivel"]).etiqueta
         estado["antiguedad_s"] = int(
             (datetime.now(UTC) - desde_iso(estado["marca_temporal"])).total_seconds())
+        c = config_actual()
+        estado["simulado"] = c.sondas.modo == "simulado"
+        if estado["simulado"]:
+            from ..adquisicion.simulado import leer_escenario, ruta_control
+
+            estado["escenario"] = leer_escenario(ruta_control(c.base_datos)) or c.sondas.escenario
         return jsonify(estado)
 
     @app.get("/api/serie")

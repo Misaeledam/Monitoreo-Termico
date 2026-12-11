@@ -21,6 +21,9 @@ python -m monitoreo monitor -c config/config.simulado.toml --simulado calentamie
 python -m monitoreo panel -c config/config.simulado.toml
 ```
 
+Para la demostración en vivo (un solo comando, panel incluido y cambio de escenario
+desde la terminal) ver [demo.md](demo.md).
+
 ## Escenarios
 
 | Escenario | Qué emula | Nivel esperado | Caso de prueba |

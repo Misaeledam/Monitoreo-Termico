@@ -10,18 +10,23 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .config import Config, ConfigRecargable, cargar
+from .config import Config, ConfigRecargable, cargar, desde_dict
+
+
+def _por_defecto(base_datos: str) -> Config:
+    """Configuración de fábrica (con los umbrales por defecto) cuando no se pasa archivo."""
+    return desde_dict({"general": {"base_datos": base_datos}})
 
 
 def _cfg(args: argparse.Namespace) -> Config:
-    return cargar(args.config) if args.config else Config(base_datos="monitoreo.db")
+    return cargar(args.config) if args.config else _por_defecto("monitoreo.db")
 
 
 def cmd_monitor(args: argparse.Namespace) -> int:
     from .servicio import Monitor, Reloj
 
     recargable = ConfigRecargable(args.config) if args.config else None
-    cfg = recargable.actual if recargable else Config(base_datos="monitoreo.db")
+    cfg = recargable.actual if recargable else _por_defecto("monitoreo.db")
     if args.simulado:
         cfg = replace(cfg, sondas=replace(cfg.sondas, modo="simulado", escenario=args.simulado))
         recargable = None  # en simulación se ignoran cambios del archivo
@@ -140,6 +145,29 @@ def cmd_escenarios(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_demo(args: argparse.Namespace) -> int:
+    from .demo import config_demo, ejecutar_demo
+
+    cfg = cargar(args.config) if args.config else _por_defecto("datos/demo.db")
+    cfg = config_demo(cfg, args.telegram_chat)
+    ejecutar_demo(cfg, acelerar=args.acelerar, host=args.host, puerto=args.puerto,
+                  escenario=args.escenario, abrir_navegador=not args.sin_navegador,
+                  campana_dias=args.campana)
+    return 0
+
+
+def cmd_simular_campana(args: argparse.Namespace) -> int:
+    from .demo import borrar_base, config_demo, generar_campana
+
+    cfg = config_demo(cargar(args.config) if args.config else _por_defecto("datos/demo.db"))
+    if args.reemplazar:
+        borrar_base(cfg.base_datos)
+    n = generar_campana(cfg, args.dias,
+                        progreso=lambda d, total: print(f"día {d} de {total:g}", flush=True))
+    print(f"{n} ciclos simulados guardados en {cfg.base_datos}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="monitoreo", description=__doc__)
     p.add_argument("-v", "--verbose", action="store_true")
@@ -167,6 +195,20 @@ def main(argv: list[str] | None = None) -> int:
     nuevo("probar-notificacion", cmd_probar_notificacion, "enviar un mensaje de prueba")
     nuevo("hash-contrasena", cmd_hash, "generar el hash de la contraseña del panel")
     nuevo("escenarios", cmd_escenarios, "listar escenarios simulados")
+    d = nuevo("demo", cmd_demo, "demostración en vivo con sondas simuladas y panel")
+    d.add_argument("--acelerar", type=float, default=12.0,
+                   help="factor de tiempo (12 = un minuto simulado cada 5 s)")
+    d.add_argument("--escenario", default="normal", help="escenario inicial")
+    d.add_argument("--campana", type=float, metavar="DIAS",
+                   help="antes de empezar, generar DIAS días de campaña simulada (base nueva)")
+    d.add_argument("--telegram-chat", metavar="CHAT_ID",
+                   help="enviar las alertas a este chat (token en MONITOREO_TELEGRAM_TOKEN)")
+    d.add_argument("--host", default="127.0.0.1")
+    d.add_argument("--puerto", type=int, default=8080)
+    d.add_argument("--sin-navegador", action="store_true", help="no abrir el navegador")
+    c = nuevo("simular-campana", cmd_simular_campana, "generar días de lecturas simuladas")
+    c.add_argument("--dias", type=float, default=7)
+    c.add_argument("--reemplazar", action="store_true", help="borrar la base antes de generar")
 
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
