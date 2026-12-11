@@ -13,9 +13,16 @@ async function json(url) {
 async function actualizarEstado() {
   const e = await json("api/estado");
   if (!e.disponible) { $("nivel").textContent = "Sin lecturas todavía"; return; }
+  const sim = $("simulado");
+  sim.hidden = !e.simulado;
+  if (e.simulado) {
+    sim.textContent = `Entorno virtual simulado · escenario: ${e.escenario || "–"} · ` +
+      "los datos no provienen de sondas físicas";
+  }
+  intervalo = e.simulado ? 3000 : 30000;
   $("nivel").textContent = e.nivel_texto;
   $("nivel").className = `nivel n${e.nivel}`;
-  const viejo = e.antiguedad_s > 180 ? " · ⚠ datos desactualizados" : "";
+  const viejo = !e.simulado && e.antiguedad_s > 180 ? " · ⚠ datos desactualizados" : "";
   $("actualizado").textContent = `Última lectura: ${local(e.marca_temporal)}${viejo}`;
   const ent = e.entrada || {}, sal = e.salida || {}, base = e.base || {};
   $("t_in").textContent = fmt(ent.temperatura);
@@ -59,8 +66,12 @@ function dibujar(puntos, umbrales) {
     const v = min + ((max - min) * i) / 4;
     g.fillText(v.toFixed(0), 4, y(v) + 4);
   }
-  g.fillText(new Date(t[0]).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), izq, alto - 6);
-  g.fillText(new Date(t[t.length - 1]).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), ancho - 50, alto - 6);
+  const largo = t[t.length - 1] - t[0] > 36 * 3600 * 1000;
+  const etiqueta = (ms) => (largo
+    ? new Date(ms).toLocaleDateString([], { day: "2-digit", month: "2-digit" })
+    : new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  g.fillText(etiqueta(t[0]), izq, alto - 6);
+  g.textAlign = "right"; g.fillText(etiqueta(t[t.length - 1]), ancho - der, alto - 6); g.textAlign = "left";
   const colores = { Aviso: "--aviso", Advertencia: "--advertencia", "Crítico": "--critico" };
   umbrales.forEach((u) => {
     g.setLineDash([4, 4]); g.strokeStyle = estilo.getPropertyValue(colores[u.nivel] || "--sub").trim();
@@ -103,7 +114,13 @@ async function refrescar() {
   catch (err) { $("actualizado").textContent = `Error al actualizar: ${err.message}`; }
 }
 
+let intervalo = 30000;
+
+async function ciclo() {
+  await refrescar();
+  setTimeout(ciclo, intervalo);
+}
+
 $("horas").addEventListener("change", actualizarSerie);
 window.addEventListener("resize", actualizarSerie);
-refrescar();
-setInterval(refrescar, 30000);
+ciclo();

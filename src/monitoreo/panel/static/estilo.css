@@ -27,3 +27,5 @@ canvas { width: 100%; display: block; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--borde); vertical-align: top; }
 @media (max-width: 600px) { .dato { font-size: 1.4rem; } th:nth-child(3), td:nth-child(3) { display: none; } }
+.aviso-sim { margin: 10px 0 0; padding: 8px 12px; border-radius: 8px; font-size: .9rem;
+  background: color-mix(in srgb, var(--aviso) 16%, var(--tarjeta)); border: 1px solid var(--aviso); }

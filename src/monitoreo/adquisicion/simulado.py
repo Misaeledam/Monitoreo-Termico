@@ -8,8 +8,10 @@ acá con valores conocidos. Cada escenario es una función del tiempo transcurri
 from __future__ import annotations
 
 import math
+import random
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 
 from ..analisis import MAGNUS_A, MAGNUS_B, punto_rocio
 from ..modelos import Ciclo, LecturaAgua, LecturaAmbiental, Ubicacion
@@ -119,6 +121,100 @@ class AdquisidorSimulado:
         else:
             salida = LecturaAmbiental(Ubicacion.SALIDA, None, None, False,
                                       error="sin respuesta (simulado)")
+        return Ciclo(marca_temporal=marca, entrada=entrada, salida=salida,
+                     agua=LecturaAgua(detectada=hay_agua, valida=True))
+
+    def cerrar(self) -> None:
+        pass
+
+
+# ---------------------------------------------------------------------------------------
+# Demostración en vivo: el escenario se cambia mientras el monitor corre.
+# ---------------------------------------------------------------------------------------
+
+ARCHIVO_ESCENARIO = "escenario_demo.txt"
+
+
+def ruta_control(base_datos: str | Path) -> Path:
+    """Archivo donde la demostración deja el escenario activo (al lado de la base)."""
+    return Path(base_datos).parent / ARCHIVO_ESCENARIO
+
+
+def leer_escenario(ruta: Path) -> str | None:
+    try:
+        nombre = ruta.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return nombre if nombre in ESCENARIOS else None
+
+
+def escribir_escenario(ruta: Path, nombre: str) -> None:
+    if nombre not in ESCENARIOS:
+        raise ValueError(f"Escenario desconocido '{nombre}'")
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(nombre, encoding="utf-8")
+
+
+class AdquisidorDemo(AdquisidorSimulado):
+    """Sondas simuladas cuyo escenario se elige en vivo escribiendo el archivo de control.
+    Al cambiar de escenario, su reloj interno vuelve a cero (el evento arranca de nuevo)."""
+
+    def __init__(self, ruta: Path, inicial: str = "normal"):
+        super().__init__(leer_escenario(ruta) or inicial)
+        self.ruta = ruta
+
+    def leer_ciclo(self, marca: datetime) -> Ciclo:
+        pedido = leer_escenario(self.ruta)
+        if pedido and pedido != self.nombre:
+            self.nombre, self._funcion, self._inicio = pedido, ESCENARIOS[pedido], marca
+        return super().leer_ciclo(marca)
+
+
+# ---------------------------------------------------------------------------------------
+# Campaña simulada: una semana de lecturas sintéticas para emular el OE3 sin hardware.
+# Los datos se marcan como simulados en la documentación y en el panel.
+# ---------------------------------------------------------------------------------------
+
+class AdquisidorCampana:
+    """Ambiente de una sala con aire acondicionado durante varios días.
+
+    Los días se cuentan por fecha de calendario desde el primero de la campaña (día 0).
+
+    - ciclo diario: más calor a la tarde (pico 15:00) y aire más fresco de madrugada;
+    - oscilación corta del compresor del aire acondicionado y un ruido de ±0,1 °C;
+    - día 2, 14:00: falla del aire acondicionado durante 30 min y recuperación;
+    - día 4: jornada húmeda (la humedad sube hasta ~68 % al mediodía);
+    - día 6, 03:00: la sonda de salida deja de responder durante 8 min.
+    """
+
+    def __init__(self, inicio: datetime, semilla: int = 2026):
+        self.inicio = inicio
+        self._azar = random.Random(semilla)
+
+    def _valores(self, marca: datetime) -> tuple[float, float, float, float, bool, bool]:
+        local = marca.astimezone()
+        hora = local.hour + local.minute / 60.0
+        n_dia = (local.date() - self.inicio.astimezone().date()).days  # día de calendario
+        minutos = (marca - self.inicio).total_seconds() / 60.0
+        t = (21.0 + 0.8 * math.sin(2 * math.pi * (hora - 9.0) / 24.0)
+             + 0.25 * math.sin(minutos / 7.0) + self._azar.uniform(-0.1, 0.1))
+        hr = 46.0 + 4.0 * math.sin(2 * math.pi * (hora - 3.0) / 24.0) + self._azar.uniform(-0.5, 0.5)
+        if n_dia == 3:
+            hr += 18.0 * max(0.0, math.sin(math.pi * (hora - 6.0) / 12.0))
+        rocio = punto_rocio(t, hr)
+        if n_dia == 1 and 14.0 <= hora < 15.5:
+            m = (hora - 14.0) * 60.0
+            t += 0.4 * m if m <= 30 else max(0.0, 12.0 - 0.6 * (m - 30))
+            hr = _hr_con_rocio(t, rocio)
+        salida_ok = not (n_dia == 5 and 3.0 <= hora < 3.0 + 8 / 60.0)
+        return _con_salida(t, hr, salida_ok=salida_ok)
+
+    def leer_ciclo(self, marca: datetime) -> Ciclo:
+        t_in, hr_in, t_out, hr_out, hay_agua, salida_ok = self._valores(marca)
+        entrada = LecturaAmbiental(Ubicacion.ENTRADA, round(t_in, 2), round(hr_in, 2), True)
+        salida = (LecturaAmbiental(Ubicacion.SALIDA, round(t_out, 2), round(hr_out, 2), True)
+                  if salida_ok else
+                  LecturaAmbiental(Ubicacion.SALIDA, None, None, False, error="sin respuesta (simulado)"))
         return Ciclo(marca_temporal=marca, entrada=entrada, salida=salida,
                      agua=LecturaAgua(detectada=hay_agua, valida=True))
 
